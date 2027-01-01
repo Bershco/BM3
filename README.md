@@ -1,180 +1,65 @@
-# Adaptive Modality Weighting for Multi-Modal Recommendation (BM3 Extension)
+# BM3 — Learning when images matter more than text
 
-This repository contains the code and experimental artifacts for the project
-**"Adaptive Modality Weighting for Multi-Modal Recommendation"**, conducted as part of a university course project.
+A shopper might choose a jacket by its cut and a charger by its specifications. Can a recommender learn how much to trust the photo and the description **for each item**?
 
-The work extends the BM3 multi-modal recommendation model by introducing a lightweight modality gating mechanism that adaptively weights textual and visual item representations. The project includes a full reproduction study of BM3, an architectural extension, and a multi-seed robustness evaluation across several datasets.
+We reproduced BM3, a self-supervised recommendation model, and added a small neural network that learns two weights per item. In our experiments, the largest difference appeared on Clothing. On Baby, the two models performed almost identically.
 
----
+## What changed in the rankings?
 
-## Authors
+Relative differences against **our reproduced BM3 baseline** on four Amazon Reviews datasets, averaged across seeds. These are exploratory results. We selected the reported configuration using test scores, which can inflate the observed gains.
 
-- **Roee Hersco** — hersco@post.bgu.ac.il
-- **Yonatan Baruch Baruch** — yonataba@post.bgu.ac.il
+| Dataset | Recall@10 | Recall@20 | NDCG@10 | NDCG@20 |
+| --- | ---: | ---: | ---: | ---: |
+| Clothing | +7.53% | +7.21% | +7.81% | +7.64% |
+| Sports | +6.13% | +5.66% | +7.14% | +6.62% |
+| Electronics | +5.11% | +4.79% | +5.18% | +5.04% |
+| Baby | +0.21% | +0.61% | +0.46% | +0.64% |
 
-Ben-Gurion University of the Negev
+Recall@10 measures the share of relevant items found in the first ten recommendations. NDCG rewards placing relevant items closer to the top. On Clothing, mean Recall@10 went from 0.0412 to 0.0442. The percentages use unrounded means.
 
----
+[Scores and variation across seeds](results/bm3_results_long.csv) · [Configuration summaries](results/bm3_seed_aggregated_results.csv) · [Reported tests](results/bm3_significance.csv)
 
-## Project Overview
+## How it works
 
-The goal of this project is to study whether **adaptive modality weighting** can improve the performance and robustness of multi-modal recommendation systems.
+[Original BM3](https://arxiv.org/abs/2207.05969) learns from a graph connecting users to items they interacted with. It aligns representations of users, items, images and text using dropout to create additional training views. It can learn without explicitly sampling negative items.
 
-Key aspects:
-- Reproduction of the original BM3 results using the public codebase
-- Introduction of a learnable modality gating module
-- Evaluation across four Amazon review datasets
-- Statistical significance testing across multiple random seeds
-- Analysis of a learnable fusion-weight variant (negative result)
+**Our extension** feeds the image and description directly into the item representation used for ranking. The gate sees both projected features and produces two nonnegative weights that sum to one. The same item receives the same weights for every user.
 
-This repository focuses on **reproducibility and transparency**, rather than proposing a new state-of-the-art model.
+```text
+Description → text projection  ─┐
+                                ├→ concatenate → linear layer → softmax → two weights
+Photo       → image projection ─┘                                           │
+                                                                           ▼
+Graph embedding + item ID embedding   +   λ × (w_text × text + w_image × image)
+                                      ↓
+                             Item used for ranking
+```
 
----
+The gate decides **which feature to emphasize**. A separate scalar, `mm_weight` (λ), controls how much the combined content changes the graph representation. With the default fixed-weight configuration, λ = 0 disables the added branch.
 
-## Environment
+We also tried learning the balance between the graph and combined content with a second gate. It showed no consistent benefit over the fixed weight in these experiments, so the simpler version is the default. See [the model](src/models/bm3.py) and [its settings](src/configs/model/BM3.yaml).
 
-The experiments were conducted using the following environment (as reported directly by the runtime):
+## How to interpret the comparison
 
-- **Python**: 3.7.12 (GCC 9.4.0)
-- **PyTorch**: 1.13.1+cu117
-- **CUDA**: 11.7
-- **GPU**: NVIDIA RTX 6000 Ada Generation
-- **Operating System**: Linux (x86_64, glibc 2.34)
+The [trainer](src/common/trainer.py) selects an epoch using [validation Recall@20](src/configs/overall.yaml) and records its corresponding test scores. The [run summary](src/utils/quick_start.py) can also rank configurations by test score within a sweep.
 
-These values were obtained using:
+Separately, the [analysis script](analysis/bm3_make_summary_from_split_logs.py) chooses the adapter configuration with the highest **mean test Recall@10** per dataset. It reuses that configuration for both the table and the significance tests. The nominal tests favor the adapter on Clothing, Sports and Electronics. Baby is inconclusive. Those tests do not account for configuration selection. A stronger comparison would select both models on validation data, freeze the choices and evaluate on untouched examples.
+
+## Run a single experiment
+
+1. Set up an isolated Python environment. [requirements.txt](requirements.txt) pins PyTorch 1.11.0. The original Linux run recorded Python 3.7.12, PyTorch 1.13.1+cu117 and CUDA 11.7 on an RTX 6000 Ada. The pins and recorded runtime differ, so treat the command below as a starting point for a local run.
+2. Prepare the interaction splits and aligned image and text features using the [preprocessing guide](data/README.md). For Baby, place `baby.inter`, `image_feat.npy` and `text_feat.npy` under `data/baby/`. Other dataset IDs are `clothing`, `sports` and `elec`. See the [dataset settings](src/configs/dataset).
+3. Start in the repository root. The entry point resolves data and configuration paths from `src/`.
 
 ```bash
-python -c "import sys; print(sys.version)"
-python -c "import torch; print('torch', torch.__version__); print('cuda', torch.version.cuda); print('gpu', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu-only')"
-python -c "import platform; print(platform.platform())"
+python -m pip install -r requirements.txt
+cd src
+python main.py --dataset baby --seed 999 --mm_weight 0
+python main.py --dataset baby --seed 999 --mm_weight 1
 ```
 
-GPU acceleration is strongly recommended for training and evaluation.
+This illustrates the two model paths with the same seed. The full study involved multiple configurations and seeds. [Experiment scripts](scripts), [configuration tables](configs) and [analysis tools](analysis) document the workflow. Cluster paths and log locations are environment-specific.
 
+## Credits
 
----
-
-## Repository Structure
-
-```
-BM3/
-├── src/                # BM3 source code with modality gating extension
-│
-├── configs/            # Dataset-level configuration summaries
-│   ├── bm3_top1_restored_config_by_dataset.csv
-│   ├── bm3_top3_learnable_w_config_by_dataset.csv
-│   └── bm3_top1_by_dataset_original_restored.csv
-│
-├── scripts/            # Experiment and job submission scripts
-│   ├── bm3_single_run.sbatch
-│   ├── submit_bm3_grid.sh
-│   ├── submit_bm3_seed_sweep.sh
-│   └── rerun_bm3_jobs.sh
-│
-├── analysis/           # Log parsing and result aggregation
-│   ├── parse_bm3_logs.py
-│   ├── aggregate_bm3_seed_results_TEST_ONLY.py
-│   ├── bm3_make_summary_from_split_logs.py
-│   └── analyze_mgod.py
-│
-├── results/            # Final aggregated results used in the paper
-│   ├── bm3_results_long.csv
-│   ├── bm3_significance.csv
-│   └── bm3_seed_aggregated_results.csv
-│
-└── README.md
-```
-
----
-
-## Datasets
-
-The experiments use four Amazon review datasets:
-
-- Baby
-- Electronics
-- Sports
-- Clothing
-
-Datasets are **not included** in this repository due to size constraints.
-
-Expected layout:
-
-```
-data/
-└── <dataset_name>/
-    ├── *.inter
-    └── ...
-```
-
-Dataset-specific configuration files are expected at:
-
-```
-src/configs/dataset/<dataset_name>.yaml
-```
-
-All preprocessing follows the original BM3 setup. Please refer to the original BM3 repository for dataset preparation instructions.
-
----
-
-## Running the Model Locally
-
-The canonical command to run BM3 locally is:
-
-```
-python main.py
-```
-
-Default parameters:
-- dataset: `baby`
-- number of layers: `2`
-- regularization weight: `0.01`
-- dropout: `0.5`
-- modality fusion weight (`mm_weight`): `1.0`
-- random seed: `999`
-
-The model loads the dataset configuration from `src/configs/dataset/baby.yaml`.
-
----
-
-## Running Experiments on a Cluster
-
-For cluster-based execution, the recommended interface is:
-
-```
-scripts/bm3_single_run.sbatch
-```
-
-Additional scripts are provided for:
-- Hyperparameter grid search
-- Multi-seed evaluation
-- Re-running failed jobs
-
-These scripts may require minor path adjustments depending on the computing environment.
-
----
-
-## Modality Gating and Fusion Weight
-
-The modality gating mechanism is enabled by default in the modified BM3 implementation.
-
-The **fusion weight (`mm_weight`)**:
-- Can be set as a fixed hyperparameter
-- Can also be enabled as a learnable parameter (experimental variant)
-
-We evaluated a configuration in which both the modality gate and the fusion weight are learned jointly. This variant did not improve performance beyond fixed-weight gating, but it also did not degrade results. This negative result is discussed in the accompanying report.
-
----
-
-## Reproducing Paper Results
-
-The main paper tables are derived from the following CSV files:
-
-- `results/bm3_results_long.csv`
-- `results/bm3_significance.csv`
-
-These are generated by parsing raw experiment logs using scripts in the `analysis/` directory. Due to environment-specific log paths, users may need to adjust input directories in these scripts.
-
----
-
-## Notes on Reprodu
+Project by Roee Hersco and Yonatan Baruch Baruch at Ben-Gurion University of the Negev. Built on [Zhou et al.'s BM3 implementation](https://github.com/enoche/BM3). See the [license](LICENSE).
