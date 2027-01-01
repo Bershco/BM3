@@ -47,12 +47,12 @@ Separately, the [analysis script](analysis/bm3_make_summary_from_split_logs.py) 
 
 ## Run a single experiment
 
-1. Set up an isolated Python environment. [requirements.txt](requirements.txt) pins PyTorch 1.11.0. The original Linux run recorded Python 3.7.12, PyTorch 1.13.1+cu117 and CUDA 11.7 on an RTX 6000 Ada. The pins and recorded runtime differ, so treat the command below as a starting point for a local run.
+1. Set up an isolated Python environment. [requirements.txt](requirements.txt) pins PyTorch 1.11.0. The original Linux run recorded Python 3.7.12, PyTorch 1.13.1+cu117 and CUDA 11.7 on an RTX 6000 Ada. The pins and recorded runtime differ. Both are historical references. Before any run, check [PyTorch security advisories](https://github.com/pytorch/pytorch/security/advisories), use a patched build in an isolated environment and verify compatibility with this code. Load only trusted checkpoints. A modern environment has yet to be validated against these results.
 2. Prepare the interaction splits and aligned image and text features using the [preprocessing guide](data/README.md). For Baby, place `baby.inter`, `image_feat.npy` and `text_feat.npy` under `data/baby/`. Other dataset IDs are `clothing`, `sports` and `elec`. See the [dataset settings](src/configs/dataset).
 3. Start in the repository root. The entry point resolves data and configuration paths from `src/`.
 
 ```bash
-python -m pip install -r requirements.txt
+python -c "import numpy, pandas, scipy, torch, yaml; print(torch.__version__)"
 cd src
 python main.py --dataset baby --seed 999 --mm_weight 0
 python main.py --dataset baby --seed 999 --mm_weight 1
